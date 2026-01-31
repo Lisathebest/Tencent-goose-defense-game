@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Tcamp Goose Defense</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 20px;
+            background-color: #111;
+            color: #eee;
+            font-family: Arial, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        canvas {
+            border: 2px solid #3a3a3a;
+            box-shadow: 0 0 10px #4a6da7;
+            margin-bottom: 10px;
+        }
+        .game-info {
+            width: 800px;
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 10px;
+            padding: 10px;
+            border: 1px solid #3a3a3a;
+            background-color: #222;
+            box-shadow: 0 0 5px #4a6da7;
+        }
+        .tower-info {
+            position: absolute;
+            background-color: rgba(0, 0, 0, 0.8);
+            border: 1px solid #4a6da7;
+            padding: 10px;
+            display: none;
+            color: white;
+        }
+        .game-over {
+            position: absolute;
+            top: 40%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: red;
+            font-size: 48px;
+            font-weight: bold;
+            text-shadow: 0 0 10px black;
+            display: none;
+            text-align: center;
+        }
+        .tower-selector {
+            margin-top: 10px;
+            padding: 10px;
+            border: 1px solid #3a3a3a;
+            background-color: #222;
+        }
+        .tower-btn {
+            padding: 5px 10px;
+            margin: 0 5px;
+            cursor: pointer;
+        }
+        .result {
+            color: white;
+            font-size: 24px;
+            margin-top: 20px;
+        }
+    </style>
+</head>
+<body>
+    <h1>Tcamp Goose Defense</h1>
+    <div class="game-info">
+        <div>生命值: <span id="lives">1</span></div>
+        <div>鹅币: <span id="money">100</span></div>
+        <div>剩余时间: <span id="time">100</span>秒</div>
+    </div>
+    <canvas id="gameCanvas" width="800" height="600"></canvas>
+    <div class="tower-selector">
+        <button class="tower-btn" id="basicTowerBtn">基础塔 (50鹅币)</button>
+        <button class="tower-btn" id="sniperTowerBtn">狙击塔 (100鹅币)</button>
+    </div>
+    <div class="tower-info" id="towerInfo"></div>
+    <div class="game-over" id="gameOver">
+        GAME OVER - Tcamp Fallen<br>
+        <span class="result" id="result"></span>
+    </div>
+
+    <script>
+        // 游戏常量
+        const CANVAS_WIDTH = 800;
+        const CANVAS_HEIGHT = 600;
+        const PATH_COLOR = '#3a3a3a';
+        const BUILDABLE_COLOR = '#1a1a1a';
+        const UNBUILDABLE_COLOR = '#111';
+        const TOWER_RADIUS = 20;
+        const ENEMY_RADIUS = 15;
+        const BASE_X = 750;
+        const BASE_Y = 300;
+        const GAME_DURATION = 100; // 游戏时长100秒
+        
+        // 图片资源
+        const IMAGES = {
+            BASIC_GOOSE: new Image(),
+            MEDIUM_GOOSE: new Image(),
+            ADVANCED_GOOSE: new Image(),
+            ELITE_GOOSE: new Image(),
+            BASE: new Image()
+        };
+        
+        // 加载图片
+        IMAGES.BASIC_GOOSE.src = 'https://static.tcamp.qq.com/prod/tlearn/projects/images/816981fbcc3181a87a43c63cfc251444.png';
+        IMAGES.MEDIUM_GOOSE.src = 'https://static.tcamp.qq.com/prod/tlearn/projects/images/8c2ab0a19404065286716768b9ec0101.png';
+        IMAGES.ADVANCED_GOOSE.src = 'https://static.tcamp.qq.com/prod/tlearn/projects/images/6e141f3e13a8fe64f8e08a6443b19d5d.png';
+        IMAGES.ELITE_GOOSE.src = 'https://static.tcamp.qq.com/prod/tlearn/projects/images/8d846e74e419be5b558a20a6e8f48c44.png';
+        IMAGES.BASE.src = 'https://static.tcamp.qq.com/prod/tlearn/projects/images/30054a90a469c2f0b62cd6804c27f769.png';
+        
+        // 游戏状态
+        let gameRunning = true;
+        let wave = 1;
+        let lives = 1; // 基地只有1滴血
+        let money = 100;
+        let timeLeft = GAME_DURATION;
+        let selectedTowerType = null;
+        
+        // 游戏对象数组
+        let enemies = [];
+        let towers = [];
+        let projectiles = [];
+        
+        // 路径点
+        const pathPoints = [
+            {x: -50, y: 300},  // 起点在屏幕外左侧
+            {x: 100, y: 300},
+            {x: 100, y: 150},
+            {x: 300, y: 150},
+            {x: 300, y: 450},
+            {x: 500, y: 450},
+            {x: 500, y: 250},
+            {x: BASE_X, y: BASE_Y}  // 基地位置
+        ];
+        
+        // 塔类型定义
+        const TOWER_TYPES = {
+            BASIC: {
+                name: "基础塔",
+                cost: 50,
+                range: 120,
+                damage: 35,
+                cooldown: 30,
+                color: '#4a6da7',
+                projectileColor: '#4a6da7'
+            },
+            SNIPER: {
+                name: "狙击塔",
+                cost: 100,
+                range: 180,
+                damage: 80,
+                cooldown: 60,
+                color: '#a74d6d',
+                projectileColor: '#a74d6d'
+            }
+        };
+        
+        // 敌人类
+        class Enemy {
+            constructor() {
+                this.pathIndex = 0;
+                this.x = pathPoints[0].x;
+                this.y = pathPoints[0].y;
+                
+                // 敌人速度随时间增加而加快
+                this.speed = 1 + Math.random() * 0.5 + (GAME_DURATION - timeLeft) * 0.01;
+                
+                // 敌人血量随时间增加而增加
+                this.health = 30 + wave * 5;
+                this.maxHealth = this.health;
+                this.radius = ENEMY_RADIUS;
+                this.reachedEnd = false;
+                
+                // 根据游戏进度选择敌人类型
+                const progress = 1 - (timeLeft / GAME_DURATION);
+                if (progress < 0.25) {
+                    this.type = 'BASIC';
+                } else if (progress < 0.5) {
+                    this.type = 'MEDIUM';
+                } else if (progress < 0.75) {
+                    this.type = 'ADVANCED';
+                } else {
+                    this.type = 'ELITE';
+                }
+            }
+            
+            update() {
+                // 移动到下一个路径点
+                const target = pathPoints[this.pathIndex + 1];
+                if (!target) {
+                    this.reachedEnd = true;
+                    return;
+                }
+                
+                const dx = target.x - this.x;
+                const dy = target.y - this.y;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+                
+                if (distance < this.speed) {
+                    this.pathIndex++;
+                    if (this.pathIndex >= pathPoints.length - 1) {
+                        this.reachedEnd = true;
+                        return;
+                    }
+                } else {
+                    this.x += (dx / distance) * this.speed;
+                    this.y += (dy / distance) * this.speed;
+                }
+            }
+            
+            draw(ctx) {
+                // 根据敌人类型选择图片
+                let img;
+                switch(this.type) {
+                    case 'MEDIUM': img = IMAGES.MEDIUM_GOOSE; break;
+                    case 'ADVANCED': img = IMAGES.ADVANCED_GOOSE; break;
+                    case 'ELITE': img = IMAGES.ELITE_GOOSE; break;
+                    default: img = IMAGES.BASIC_GOOSE;
+                }
+                
+                // 绘制敌人图片
+                // 图片尺寸设置为敌人半径的2倍，可根据需要调整
+                ctx.drawImage(img, this.x - this.radius, this.y - this.radius, this.radius * 2, this.radius * 2);
+                
+                // 绘制血条背景
+                ctx.fillStyle = 'red';
+                ctx.fillRect(
+                    this.x - this.radius, 
+                    this.y - this.radius - 10, 
+                    this.radius * 2, 
+                    5
+                );
+                
+                // 绘制当前血量
+                ctx.fillStyle = 'green';
+                ctx.fillRect(
+                    this.x - this.radius, 
+                    this.y - this.radius - 10, 
+                    (this.health / this.maxHealth) * this.radius * 2, 
+                    5
+                );
+            }
+            
+            takeDamage(damage) {
+                this.health -= damage;
+                return this.health <= 0;
+            }
+        }
+        
+        // 塔类
+        class Tower {
+            constructor(x, y, type) {
+                this.x = x;
+                this.y = y;
+                this.type = type;
+                this.cooldown = 0;
+                this.radius = TOWER_RADIUS;
+            }
+            
+            update() {
+                if (this.cooldown > 0) {
+                    this.cooldown--;
+                    return;
+                }
+                
+                // 寻找最近的敌人
+                let closestEnemy = null;
+                let closestDistance = this.type.range;
+                
+                for (const enemy of enemies) {
+                    const dx = enemy.x - this.x;
+                    const dy = enemy.y - this.y;
+                    const distance = Math.sqrt(dx * dx + dy * dy);
+                    
+                    if (distance < closestDistance) {
+                        closestEnemy = enemy;
+                        closestDistance = distance;
+                    }
+                }
+                
+                // 攻击敌人
+                if (closestEnemy) {
+                    const angle = Math.atan2(
+                        closestEnemy.y - this.y, 
+                        closestEnemy.x - this.x
+                    );
+                    
+                    projectiles.push(new Projectile(
+                        this.x,
+                        this.y,
+                        angle,
+                        this.type.damage,
+                        this.type.projectileColor
+                    ));
+                    
+                    this.cooldown = this.type.cooldown;
+                }
+            }
+            
+            draw(ctx) {
+                // 绘制塔基
+                ctx.fillStyle = this.type.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fill();
+                
+                // 绘制塔顶
+                ctx.fillStyle = '#ddd';
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius * 0.6, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+        
+        // 子弹类
+        class Projectile {
+            constructor(x, y, angle, damage, color) {
+                this.x = x;
+                this.y = y;
+                this.angle = angle;
+                this.speed = 5;
+                this.damage = damage;
+                this.color = color;
+                this.radius = 5;
+            }
+            
+            update() {
+                this.x += Math.cos(this.angle) * this.speed;
+                this.y += Math.sin(this.angle) * this.speed;
+                
+                // 检查是否击中敌人
+                for (let i = 0; i < enemies.length; i++) {
+                    const enemy = enemies[i];
+                    const dx = enemy.x - this.x;
+                    const dy = enemy.y - this.y;
+                    const distance = Math.sqrt(dx * dx + dy * dy);
+                    
+                    if (distance < enemy.radius + this.radius) {
+                        const isDead = enemy.takeDamage(this.damage);
+                        if (isDead) {
+                            money += 10; // 击杀奖励
+                            enemies.splice(i, 1);
+                        }
+                        return true; // 子弹命中
+                    }
+                }
+                
+                // 检查是否超出屏幕
+                return this.x < 0 || this.x > CANVAS_WIDTH || 
+                       this.y < 0 || this.y > CANVAS_HEIGHT;
+            }
+            
+            draw(ctx) {
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+        
+        // 绘制地图
+        function drawMap(ctx) {
+            // 绘制不可建造区域
+            ctx.fillStyle = UNBUILDABLE_COLOR;
+            ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+            
+            // 绘制可建造区域
+            ctx.fillStyle = BUILDABLE_COLOR;
+            for (let y = 0; y < CANVAS_HEIGHT; y += 80) {
+                for (let x = 0; x < CANVAS_WIDTH; x += 80) {
+                    if (isBuildable(x + 40, y + 40)) {
+                        ctx.fillRect(x, y, 80, 80);
+                    }
+                }
+            }
+            
+            // 绘制路径
+            ctx.strokeStyle = PATH_COLOR;
+            ctx.lineWidth = 40;
+            ctx.beginPath();
+            ctx.moveTo(pathPoints[0].x, pathPoints[0].y);
+            for (let i = 1; i < pathPoints.length; i++) {
+                ctx.lineTo(pathPoints[i].x, pathPoints[i].y);
+            }
+            ctx.stroke();
+            
+            // 绘制基地
+            // 基地图片尺寸设置为60x60，可根据需要调整
+            ctx.drawImage(IMAGES.BASE, BASE_X - 30, BASE_Y - 30, 60, 60);
+        }
+        
+        // 检查位置是否可建造
+        function isBuildable(x, y) {
+            // 检查是否在路径上
+            for (let i = 0; i < pathPoints.length - 1; i++) {
+                const p1 = pathPoints[i];
+                const p2 = pathPoints[i + 1];
+                
+                // 计算点到线段的距离
+                const A = x - p1.x;
+                const B = y - p1.y;
+                const C = p2.x - p1.x;
+                const D = p2.y - p1.y;
+                
+                const dot = A * C + B * D;
+                const len_sq = C * C + D * D;
+                let param = -1;
+                if (len_sq !== 0) param = dot / len_sq;
+                
+                let xx, yy;
+                
+                if (param < 0) {
+                    xx = p1.x;
+                    yy = p1.y;
+                } else if (param > 1) {
+                    xx = p2.x;
+                    yy = p2.y;
+                } else {
+                    xx = p1.x + param * C;
+                    yy = p1.y + param * D;
+                }
+                
+                const dx = x - xx;
+                const dy = y - yy;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+                
+                if (distance < 40) { // 路径宽度的一半 + 缓冲
+                    return false;
+                }
+            }
+            
+            return true;
+        }
+        
+        // 生成敌人
+        function spawnEnemies() {
+            // 敌人生成频率随时间增加
+            if (Math.random() < 0.03 + (GAME_DURATION - timeLeft) * 0.001) {
+                enemies.push(new Enemy());
+            }
+        }
+        
+        // 获取游戏结果评价
+        function getResultText() {
+            if (money < 100) return "菜就多练";
+            if (money < 300) return "正常人";
+            if (money < 500) return "不错的建筑师";
+            if (money < 1000) return "很不错的建筑师";
+            return "鹅的天敌";
+        }
+        
+        // 游戏结束
+        function gameOver() {
+            gameRunning = false;
+            document.getElementById('gameOver').style.display = 'block';
+            document.getElementById('result').textContent = `获得鹅币: ${money} - ${getResultText()}`;
+        }
+        
+        // 更新倒计时
+        function updateTimer() {
+            timeLeft--;
+            document.getElementById('time').textContent = timeLeft;
+            
+            if (timeLeft <= 0) {
+                gameOver();
+                return false; // 停止计时器
+            }
+            return true; // 继续计时器
+        }
+        
+        // 游戏主循环
+        function gameLoop() {
+            if (!gameRunning) return;
+            
+            const canvas = document.getElementById('gameCanvas');
+            const ctx = canvas.getContext('2d');
+            
+            // 清空画布
+            ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+            
+            // 绘制地图
+            drawMap(ctx);
+            
+            // 生成敌人
+            spawnEnemies();
+            
+            // 更新和绘制敌人
+            for (let i = enemies.length - 1; i >= 0; i--) {
+                const enemy = enemies[i];
+                enemy.update();
+                
+                if (enemy.reachedEnd) {
+                    lives--;
+                    document.getElementById('lives').textContent = lives;
+                    enemies.splice(i, 1);
+                    
+                    if (lives <= 0) {
+                        gameOver();
+                        return;
+                    }
+                } else {
+                    enemy.draw(ctx);
+                }
+            }
+            
+            // 更新和绘制塔
+            for (const tower of towers) {
+                tower.update();
+                tower.draw(ctx);
+            }
+            
+            // 更新和绘制子弹
+            for (let i = projectiles.length - 1; i >= 0; i--) {
+                const projectile = projectiles[i];
+                if (projectile.update()) {
+                    projectiles.splice(i, 1);
+                } else {
+                    projectile.draw(ctx);
+                }
+            }
+            
+            // 更新波次
+            wave += 0.005;
+            document.getElementById('money').textContent = money;
+            
+            requestAnimationFrame(gameLoop);
+        }
+        
+        // 初始化游戏
+        function initGame() {
+            const canvas = document.getElementById('gameCanvas');
+            
+            // 塔选择按钮
+            document.getElementById('basicTowerBtn').addEventListener('click', () => {
+                selectedTowerType = TOWER_TYPES.BASIC;
+            });
+            
+            document.getElementById('sniperTowerBtn').addEventListener('click', () => {
+                selectedTowerType = TOWER_TYPES.SNIPER;
+            });
+            
+            // 点击事件 - 建造塔
+            canvas.addEventListener('click', (e) => {
+                if (!gameRunning || !selectedTowerType) return;
+                
+                const rect = canvas.getBoundingClientRect();
+                const x = e.clientX - rect.left;
+                const y = e.clientY - rect.top;
+                
+                // 检查是否可建造
+                if (isBuildable(x, y)) {
+                    // 检查是否有足够的金钱
+                    if (money >= selectedTowerType.cost) {
+                        towers.push(new Tower(x, y, selectedTowerType));
+                        money -= selectedTowerType.cost;
+                        document.getElementById('money').textContent = money;
+                    }
+                }
+            });
+            
+            // 鼠标移动事件 - 显示塔信息
+            canvas.addEventListener('mousemove', (e) => {
+                const rect = canvas.getBoundingClientRect();
+                const x = e.clientX - rect.left;
+                const y = e.clientY - rect.top;
+                const infoDiv = document.getElementById('towerInfo');
+                
+                // 检查是否在塔上
+                for (const tower of towers) {
+                    const dx = tower.x - x;
+                    const dy = tower.y - y;
+                    const distance = Math.sqrt(dx * dx + dy * dy);
+                    
+                    if (distance < tower.radius) {
+                        infoDiv.style.display = 'block';
+                        infoDiv.style.left = `${e.clientX + 10}px`;
+                        infoDiv.style.top = `${e.clientY + 10}px`;
+                        infoDiv.innerHTML = `
+                            <strong>${tower.type.name}</strong><br>
+                            伤害: ${tower.type.damage}<br>
+                            范围: ${tower.type.range}<br>
+                            冷却: ${tower.type.cooldown}
+                        `;
+                        return;
+                    }
+                }
+                
+                infoDiv.style.display = 'none';
+            });
+            
+            // 开始游戏循环
+            gameLoop();
+            
+            // 启动倒计时
+            const timer = setInterval(() => {
+                if (!updateTimer()) {
+                    clearInterval(timer);
+                }
+            }, 1000);
+        }
+        
+        // 页面加载完成后初始化游戏
+        window.onload = initGame;
+    </script>
+</body>
+</html>
